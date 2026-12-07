@@ -77,4 +77,29 @@ def sample_next(logits, temperature=1.0, top_k=0, top_p=1.0, min_p=0.0, typical_
     logits = min_p_filter(logits, min_p)
     logits = typical_filter(logits, typical_p)
     probs = F.softmax(logits, dim=-1)
-    return torch.multinomial(probs, num_samples=1)[0]
+    return categorical_sample(probs.unsqueeze(0))[0, 0]
+
+
+def categorical_sample(probs):
+    """
+    probs: Tensor of shape (B, V)
+    returns: Tensor of shape (B, 1)
+    """
+
+    if probs.dim() != 2:
+        raise ValueError("probs must have shape (B, V)")
+    if not torch.isfinite(probs).all() or (probs < 0).any():
+        raise ValueError("Probabilities must be finite and non-negative")
+    row_sums = probs.sum(dim=-1, keepdim=True)
+    if (row_sums <= 0).any():
+        raise ValueError("Each distribution must have positive probability")
+    probs = probs / row_sums
+    cdf = torch.cumsum(probs, dim=-1)
+    random = torch.rand(
+        (probs.shape[0], 1),
+        device=probs.device
+    )
+    indices = (cdf < random).sum(dim=-1, keepdim=True)
+    indices = indices.clamp(max=probs.shape[-1] - 1)
+
+    return indices
